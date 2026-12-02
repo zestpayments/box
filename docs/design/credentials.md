@@ -174,8 +174,8 @@ each named one exists with the kind its routes name. A telemetry target always s
 
 Three limits stay, each with a follow-up. `policy generate-schema` cannot read a credsd secret,
 because its backend has no credsd source, so it refuses that server by name. A token route with no
-placeholder logs an advisory line on each request, as an `env://` route with `inject = "always"`
-does. With `basic_auth`, response redaction matches only the whole `user:password` credential.
+placeholder logs an advisory line once for the route and reason, as an `env://` route with
+`inject = "always"` does. With `basic_auth`, response redaction matches only the whole `user:password` credential.
 
 A credsd plugin, a `[secret-source]` table that runs `creds get`, could later replace the built-in
 token reader. Today a plugin reads text once, can't say which kind of credential it returned, and
@@ -285,7 +285,7 @@ always](./decisions.md#a-route-may-set-the-phantom-check-to-advisory).
 | `inject` | No placeholder, or a different value | What it proves |
 |---|---|---|
 | `phantom`, the default | 403, before policy decides the request | The request carries the value Box gave the box |
-| `always` | The gateway adds the secret anyway, and warns on stderr for each request | Nothing about the sender |
+| `always` | The gateway adds the secret anyway, and warns on stderr once for each route and reason | Nothing about the sender |
 
 Some clients wait for an authentication challenge. They send their first request with no credential,
 wait for a `401` challenge, and only then send the credential. `git` over HTTPS works this way.

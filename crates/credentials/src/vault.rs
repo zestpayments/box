@@ -705,7 +705,7 @@ pub(crate) static CAPTURED_OPERATOR_WARNINGS: std::sync::Mutex<Vec<(String, Stri
     std::sync::Mutex::new(Vec::new());
 
 /// Whether `line` is the first time this process prints it.
-fn first_warning(line: &str) -> bool {
+pub(crate) fn first_warning(line: &str) -> bool {
     static PRINTED: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     PRINTED

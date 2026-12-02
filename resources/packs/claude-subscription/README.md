@@ -38,8 +38,10 @@ feature working, whatever paths a new release calls.
 
 The cost: on this host, the box adds the token even to a request that carries no stand-in, so it
 does not check that a request came from a program that holds the stand-in. Any program in the
-box can call `api.anthropic.com` with your subscription. The token still goes nowhere else. Each time the box adds the token to a request
-that carried no stand-in, it writes a warning to the run's `box.log`, not to your screen. When
+box can call `api.anthropic.com` with your subscription. The token still goes nowhere else. The first time the box adds the token to a request
+that carried no stand-in, it writes a warning to the run's `box.log`, not to your screen. Later
+requests like it are not warned about again. Each one still appears in the run's records as an
+allowed request to `api.anthropic.com`, but the record does not say it carried no stand-in. When
 the run ends, `box` prints where that log is.
 
 ## Limitations

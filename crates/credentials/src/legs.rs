@@ -84,11 +84,24 @@ impl Vault {
         strip_location(binding.harness(), &mut attachment)?;
 
         if let Some(against) = advisory {
-            self.warn(&format!(
-                "attaching the real credential to {host} against {against}: the route sets \
-                 secret.inject = \"always\", so the box injects without a matching placeholder",
-                host = req.destination.host,
-            ));
+            // Once per route and reason: the condition holds for every request on the route, and a
+            // line per request buries the operator's other output (#708). The key is the route's
+            // own minted phantom, never the request's host: a wildcard route would otherwise let the
+            // workload grow this process-wide set with one entry per subdomain it names.
+            let key = format!(
+                "advisory\u{0}{}\u{0}{}\u{0}{against}",
+                self.tenant_label(),
+                binding.phantom()
+            );
+            if crate::vault::first_warning(&key) {
+                self.warn(&format!(
+                    "attaching the real credential to {host} against {against}: the route sets \
+                     secret.inject = \"always\", so the box injects without a matching \
+                     placeholder; later requests on this route that do the same are not \
+                     reported again",
+                    host = req.destination.host,
+                ));
+            }
             // Journalled on the gateway's allow decision (with the destination and requester
             // correlation the vault does not hold), so an advisory injection is reconstructable.
             attachment.note_advisory(format!("inject = always, against {against}"));
@@ -733,6 +746,93 @@ mod tests {
         assert_eq!(
             derive_service_region("s3.us-east-1.amazonaws.com."),
             Some(("s3".to_string(), "us-east-1".to_string()))
+        );
+    }
+
+    /// An advisory route reports its placeholder-less injection once per route and reason, however
+    /// many hosts a wildcard route serves, while every request still carries its advisory note (#708).
+    #[test]
+    fn an_advisory_route_warns_once_per_route_and_reason() {
+        use crate::sources::test_env::{EnvRestore, lock_env};
+        use crate::{InjectMode, Locator, PhantomCheck};
+
+        const VAR: &str = "LEGS_ADVISORY_ONCE_TOKEN";
+        let _lock = lock_env();
+        let _restore = EnvRestore::capture(&[VAR]);
+        // SAFETY: the test holds `ENV_LOCK`, and `EnvRestore` puts the variable back on drop.
+        unsafe { std::env::set_var(VAR, "advisory_once_real_secret") };
+        let _ = drain_captured_warnings();
+
+        let vault = Vault::open(
+            VaultConfig::new(Backend::local(), "tenant-advisory-once").route(
+                RouteSpec::opaque(
+                    DestinationPattern::parse("*.advisory-once.example").unwrap(),
+                    Locator::parse_uri(&format!("env://{VAR}")).unwrap(),
+                    InjectMode::header("Bearer {}", None).unwrap(),
+                )
+                .phantom_check(PhantomCheck::Advisory),
+            ),
+        )
+        .expect("the advisory route opens")
+        .into_vault();
+
+        let attach = |host: &str, headers: &[(String, String)]| {
+            let url = format!("https://{host}/");
+            vault
+                .attach_for(Outbound {
+                    destination: Destination {
+                        host,
+                        port: 443,
+                        path: "/",
+                    },
+                    method: "GET",
+                    url: &url,
+                    query: "",
+                    headers,
+                    body: b"",
+                })
+                .expect("an advisory route attaches")
+                .expect("a credential is bound here")
+        };
+
+        // Many subdomains of one wildcard route: the workload chooses each host, so a key built from
+        // the host would print a line, and keep an entry, for every one of them.
+        for i in 0..20 {
+            let attachment = attach(&format!("h{i}.advisory-once.example"), &[]);
+            assert!(
+                attachment.advisory_reason().is_some(),
+                "every request carries its advisory note"
+            );
+        }
+        let warnings = drain_captured_warnings();
+        assert_eq!(warnings.len(), 1, "one line for one route: {warnings:?}");
+        assert!(
+            warnings[0].contains("h0.advisory-once.example")
+                && warnings[0].contains("not reported again"),
+            "the line names the first host and says later requests are not reported: {warnings:?}"
+        );
+        assert!(
+            !warnings[0].contains("advisory_once_real_secret"),
+            "the line carries no secret: {warnings:?}"
+        );
+
+        // A different reason on the same route is a different condition, so it is reported once too.
+        let foreign = vec![(
+            "authorization".to_string(),
+            "Bearer not-the-placeholder".to_string(),
+        )];
+        for i in 0..3 {
+            attach(&format!("f{i}.advisory-once.example"), &foreign);
+        }
+        let warnings = drain_captured_warnings();
+        assert_eq!(
+            warnings.len(),
+            1,
+            "one line for the second reason: {warnings:?}"
+        );
+        assert!(
+            warnings[0].contains("an unrecognised placeholder token"),
+            "{warnings:?}"
         );
     }
 }
